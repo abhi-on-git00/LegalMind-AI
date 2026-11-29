@@ -1,101 +1,990 @@
+
 import streamlit as st
 import pandas as pd
 import plotly.graph_objects as go
-from io import BytesIO
+import json
+
 from pathlib import Path
+from io import BytesIO
+from collections import Counter
 from pypdf import PdfReader
 from docx import Document
-from engine import retrieve
-from advanced import enrich, semantic_compare
 
-st.set_page_config(page_title='LegalMind AI', page_icon='⚖️', layout='wide')
-st.title('LegalMind AI')
-st.caption('CONTRACT INTELLIGENCE  /  NLP RESEARCH WORKSPACE')
-st.warning('Research prototype, not legal advice. Upload public or synthetic documents only. The cloud server processes your text.')
+import engine
+import advanced
+
+# Locate existing project functions
+def get_function(name):
+    for module in (advanced, engine):
+        if hasattr(module, name):
+            return getattr(module, name)
+    raise ImportError(f"Missing project function: {name}")
+
+enrich = get_function("enrich")
+semantic_compare = get_function("semantic_compare")
+retrieve = get_function("retrieve")
+
+# PAGE CONFIGURATION
+
+st.set_page_config(
+    page_title="LegalMind AI",
+    page_icon="⚖️",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
+
+# PREMIUM WEBSITE DESIGN
+
+st.markdown("""
+<style>
+
+.stApp {
+    background: #080f19;
+    color: #e2e8f0;
+}
+
+[data-testid="stHeader"] {
+    background: transparent;
+}
+
+[data-testid="stSidebar"] {
+    background: #101b2b;
+    border-right: 1px solid #243448;
+}
+
+.block-container {
+    max-width: 1450px;
+    padding-top: 2rem;
+    padding-bottom: 3rem;
+}
+
+h1, h2, h3 {
+    color: #f1f5f9 !important;
+    letter-spacing: -0.7px;
+}
+
+.hero {
+    padding: 55px 38px;
+    margin-bottom: 25px;
+    border: 1px solid #29463f;
+    border-radius: 22px;
+    background: radial-gradient(
+        ellipse at top right,
+        #174b40,
+        #101b2b 55%,
+        #080f19
+    );
+    animation: appear 0.7s ease;
+}
+
+.hero h1 {
+    font-size: clamp(38px, 6vw, 65px);
+    font-weight: 800;
+    margin: 15px 0;
+    color: #ffffff !important;
+}
+
+.hero p {
+    color: #a9b9c9;
+    font-size: 18px;
+    line-height: 1.7;
+}
+
+.eyebrow {
+    color: #d4b579;
+    font-size: 11px;
+    letter-spacing: 2.5px;
+    font-weight: 700;
+}
+
+.status {
+    display: inline-block;
+    background: #123b30;
+    color: #6ee7b7;
+    padding: 8px 15px;
+    border-radius: 30px;
+    font-size: 12px;
+    margin-top: 15px;
+}
+
+.feature-card {
+    background: #101b2b;
+    border: 1px solid #243448;
+    padding: 22px;
+    border-radius: 16px;
+    min-height: 145px;
+    margin-bottom: 20px;
+    transition: transform 0.2s, border-color 0.2s;
+    animation: appear 0.6s ease;
+}
+
+.feature-card:hover {
+    transform: translateY(-4px);
+    border-color: #34d399;
+}
+
+.feature-card h3 {
+    color: #6ee7b7 !important;
+    font-size: 18px;
+}
+
+.feature-card p {
+    color: #94a3b8;
+    font-size: 14px;
+    line-height: 1.6;
+}
+
+[data-testid="stMetric"] {
+    background: linear-gradient(145deg, #142334, #101b2b);
+    padding: 22px;
+    border: 1px solid #29463f;
+    border-radius: 16px;
+    animation: appear 0.5s ease;
+}
+
+[data-testid="stMetricValue"] {
+    color: #6ee7b7;
+    font-weight: 700;
+}
+
+[data-testid="stForm"] {
+    background: #101b2b;
+    border: 1px solid #243448;
+    padding: 25px;
+    border-radius: 18px;
+}
+
+.stTextArea textarea,
+.stTextInput input {
+    background: #0b1523 !important;
+    color: #e2e8f0 !important;
+    border-radius: 10px !important;
+}
+
+.stButton button,
+.stFormSubmitButton button,
+.stDownloadButton button {
+    border-radius: 10px;
+    font-weight: 600;
+    transition: all 0.2s ease;
+}
+
+.stFormSubmitButton button {
+    background: linear-gradient(90deg, #059669, #10b981);
+    color: white;
+    border: none;
+    padding: 12px 25px;
+}
+
+.stFormSubmitButton button:hover {
+    background: #047857;
+    transform: translateY(-2px);
+}
+
+.stTabs [data-baseweb="tab-list"] {
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.stTabs [data-baseweb="tab"] {
+    background: #101b2b;
+    border-radius: 9px;
+    padding: 10px 14px;
+    color: #cbd5e1;
+}
+
+.stTabs [aria-selected="true"] {
+    background: #164e3c;
+    color: #6ee7b7 !important;
+}
+
+[data-testid="stDataFrame"] {
+    border-radius: 12px;
+    overflow: hidden;
+}
+
+.footer {
+    text-align: center;
+    color: #64748b;
+    padding: 30px;
+    margin-top: 40px;
+    border-top: 1px solid #243448;
+    font-size: 13px;
+}
+
+@keyframes appear {
+    from {
+        opacity: 0;
+        transform: translateY(8px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@media(prefers-reduced-motion: reduce) {
+    * {
+        animation: none !important;
+        transition: none !important;
+    }
+}
+
+</style>
+
+<div class="hero">
+    <div class="eyebrow">
+        LEGAL TECHNOLOGY / RESEARCH EDITION
+    </div>
+    <h1>LegalMind AI.</h1>
+    <p>
+        Understand contracts. Discover changes.
+        Find the evidence that matters.
+    </p>
+    <div class="eyebrow">
+        DOCUMENT INTELLIGENCE · EXPLAINABLE NLP · CLOUD WORKSPACE
+    </div>
+    <div class="status">
+        ● Cloud Workspace
+    </div>
+</div>
+""", unsafe_allow_html=True)
+
+# FEATURE CARDS
+
+features = [
+    (
+        "01 / Contract Intelligence",
+        "Extract clauses, obligations, financial values and important contract categories."
+    ),
+    (
+        "02 / Change Detection",
+        "Compare original and revised agreements to identify numerical changes."
+    ),
+    (
+        "03 / Evidence Discovery",
+        "Retrieve relevant contract passages using natural language queries."
+    )
+]
+
+for col, feature in zip(st.columns(3), features):
+    with col:
+        st.markdown(
+            f"""
+            <div class="feature-card">
+                <h3>{feature[0]}</h3>
+                <p>{feature[1]}</p>
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
+
+st.caption(
+    "Research prototype • Not legal advice • "
+    "Upload public or synthetic documents only. "
+    "Documents are processed on the cloud server."
+)
+
+# DOCUMENT PROCESSING
 
 def pages(text, upload):
-    if upload is None: result=[text]
+
+    if upload is None:
+        result = [text]
+
     else:
-        raw=upload.getvalue()
-        if len(raw)>10_000_000: raise ValueError('Maximum upload size is 10 MB.')
-        suffix=Path(upload.name).suffix.lower()
-        if suffix=='.pdf':
-            pdf=PdfReader(BytesIO(raw))
-            if len(pdf.pages)>100: raise ValueError('Maximum 100 pages.')
-            result=[p.extract_text() or '' for p in pdf.pages]
-        elif suffix=='.docx': result=['\n'.join(p.text for p in Document(BytesIO(raw)).paragraphs)]
-        elif suffix=='.txt': result=[raw.decode('utf-8-sig')]
-        else: raise ValueError('Unsupported format.')
-    if sum(map(len,result))>100_000: raise ValueError('Maximum 100,000 extracted characters per document.')
+        raw = upload.getvalue()
+
+        if len(raw) > 10_000_000:
+            raise ValueError("Maximum upload size is 10 MB.")
+
+        suffix = Path(upload.name).suffix.lower()
+
+        if suffix == ".pdf":
+            pdf = PdfReader(BytesIO(raw))
+
+            if len(pdf.pages) > 100:
+                raise ValueError("Maximum 100 pages.")
+
+            result = [
+                p.extract_text() or ""
+                for p in pdf.pages
+            ]
+
+        elif suffix == ".docx":
+            result = [
+                "\n".join(
+                    p.text for p in Document(
+                        BytesIO(raw)
+                    ).paragraphs
+                )
+            ]
+
+        elif suffix == ".txt":
+            result = [raw.decode("utf-8-sig")]
+
+        else:
+            raise ValueError("Unsupported format.")
+
+    if sum(map(len, result)) > 100_000:
+        raise ValueError(
+            "Maximum 100,000 characters per document."
+        )
+
     return result
 
+
+# CHART DESIGN
+
+def style_chart(fig, height=350):
+
+    fig.update_layout(
+        template="plotly_dark",
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(color="#cbd5e1"),
+        height=height,
+        margin=dict(l=20, r=20, t=50, b=20)
+    )
+
+    return fig
+
+
+# SIDEBAR
+
 with st.sidebar:
-    st.header('Workspace')
-    st.info('Cloud mode: rule-based extraction, TF-IDF retrieval and numerical comparison. No transformer weights required.')
-    st.caption('BERT / LegalBERT training is available in the research notebook, not in this hosted inference mode.')
-    if st.button('Clear analysis'): st.session_state.pop('analysis',None)
-with st.form('contracts'):
-    a,b=st.columns(2)
+
+    st.title("⚖️ LegalMind")
+    st.caption("INTELLIGENCE WORKSPACE")
+
+    st.divider()
+
+    st.markdown("### Platform capabilities")
+
+    st.markdown("""
+    - Contract DNA
+    - Numerical comparison
+    - Evidence retrieval
+    - Entity extraction
+    - Obligation analysis
+    - Relationship visualization
+    - Research metrics
+    - Report export
+    """)
+
+    st.divider()
+
+    st.info(
+        "Cloud mode uses lightweight NLP, "
+        "TF-IDF and rule-based extraction."
+    )
+
+    st.caption(
+        "BERT and LegalBERT are part of the "
+        "original research notebook, not the "
+        "hosted inference mode."
+    )
+
+    if st.button(
+        "Clear analysis",
+        use_container_width=True
+    ):
+        st.session_state.pop("analysis", None)
+
+    st.divider()
+
+    st.markdown("**Developed by Abhishek Kumar**")
+    st.caption("Applied NLP Research | SAIT | 2026")
+
+
+# CONTRACT INPUT
+
+st.subheader("01 / Document workspace")
+
+st.caption(
+    "Upload your documents or explore the included example."
+)
+
+with st.form("contracts"):
+
+    a, b = st.columns(2)
+
     with a:
-        original=st.text_area('Original contract','The employee must provide 30 days notice before termination. The employee shall receive a salary of $5000.',height=180)
-        fa=st.file_uploader('Upload original',type=['pdf','docx','txt'])
+
+        st.markdown("#### Original agreement")
+
+        original = st.text_area(
+            "Original contract",
+            "The employee must provide 30 days notice "
+            "before termination. The employee shall "
+            "receive a salary of $5000.",
+            height=190
+        )
+
+        fa = st.file_uploader(
+            "Upload original",
+            type=["pdf", "docx", "txt"]
+        )
+
     with b:
-        revised=st.text_area('Revised contract','The employee must provide 90 days notice before termination. The employee shall receive a salary of $4500.',height=180)
-        fb=st.file_uploader('Upload revised',type=['pdf','docx','txt'])
-    query=st.text_input('Evidence query','How much notice is required?')
-    go=st.form_submit_button('Analyze contracts',type='primary')
-if go:
-    st.session_state.pop('analysis',None)
+
+        st.markdown("#### Revised agreement")
+
+        revised = st.text_area(
+            "Revised contract",
+            "The employee must provide 90 days notice "
+            "before termination. The employee shall "
+            "receive a salary of $4500.",
+            height=190
+        )
+
+        fb = st.file_uploader(
+            "Upload revised",
+            type=["pdf", "docx", "txt"]
+        )
+
+    query = st.text_input(
+        "Evidence query",
+        "How much notice is required?"
+    )
+
+    analyze_clicked = st.form_submit_button(
+        "Analyze contracts →",
+        type="primary",
+        use_container_width=True
+    )
+
+
+# ANALYSIS ENGINE
+
+if analyze_clicked:
+
+    st.session_state.pop("analysis", None)
+
     try:
-        with st.spinner('Analyzing contracts…'):
-            pa,pb=pages(original,fa),pages(revised,fb)
-            if not any(t.strip() for t in pa): raise ValueError('Original has no extractable text. Scanned PDFs require OCR.')
-            if fb and not any(t.strip() for t in pb): raise ValueError('Revised file has no extractable text.')
-            x,y=enrich(pa,False),enrich(pb,False)
-            if max(len(x['clauses']),len(y['clauses']))>300: raise ValueError('Maximum 300 clauses per document.')
-            st.session_state.analysis=dict(original=x,revised=y,changes=semantic_compare(x['clauses'],y['clauses'],False),evidence=retrieve(x['clauses'],query))
-    except Exception as exc: st.error(f'Analysis failed: {exc}')
-if 'analysis' in st.session_state:
-    data=st.session_state.analysis; x=data['original']; y=data['revised']; changes=data['changes']
-    for col,label,value in zip(st.columns(4),['Original clauses','Revised clauses','Candidate changes','Extracted values'],[len(x['clauses']),len(y['clauses']),len(changes),len(x['entities'])]): col.metric(label,value)
-    tabs=st.tabs(['Contract DNA','Compare','Evidence','Entities','Obligation values','Relationships','Research results','Export'])
+
+        with st.spinner("Analyzing contract intelligence..."):
+
+            pa = pages(original, fa)
+            pb = pages(revised, fb)
+
+            if not any(t.strip() for t in pa):
+                raise ValueError(
+                    "Original document has no extractable text. "
+                    "Scanned PDFs require OCR."
+                )
+
+            if not any(t.strip() for t in pb):
+                raise ValueError(
+                    "Revised document has no extractable text."
+                )
+
+            x = enrich(pa, False)
+            y = enrich(pb, False)
+
+            if max(
+                len(x["clauses"]),
+                len(y["clauses"])
+            ) > 300:
+                raise ValueError(
+                    "Maximum 300 clauses per document."
+                )
+
+            st.session_state.analysis = dict(
+                original=x,
+                revised=y,
+                changes=semantic_compare(
+                    x["clauses"],
+                    y["clauses"],
+                    False
+                ),
+                evidence=retrieve(
+                    x["clauses"],
+                    query
+                )
+            )
+
+    except Exception as exc:
+        st.error(f"Analysis failed: {exc}")
+
+
+# INTELLIGENCE DASHBOARD
+
+if "analysis" in st.session_state:
+
+    data = st.session_state.analysis
+    x = data["original"]
+    y = data["revised"]
+    changes = data["changes"]
+
+    st.success("Contract analysis completed.")
+
+    st.subheader("02 / Intelligence overview")
+
+    labels = [
+        "Original clauses",
+        "Revised clauses",
+        "Candidate changes",
+        "Extracted values"
+    ]
+
+    values = [
+        len(x["clauses"]),
+        len(y["clauses"]),
+        len(changes),
+        len(x["entities"])
+    ]
+
+    for col, label, value in zip(
+        st.columns(4), labels, values
+    ):
+        col.metric(label, value)
+
+    st.write("")
+
+    counts = Counter(
+        tag
+        for clause in x["clauses"]
+        for tag in clause["tags"]
+    )
+
+    obligations = sum(
+        bool(c["obligation"])
+        for c in x["clauses"]
+    )
+
+    total = len(x["clauses"])
+
+    left, right = st.columns(2)
+
+    # CATEGORY CHART
+
+    with left:
+
+        if counts:
+
+            chart = go.Figure(
+                go.Bar(
+                    x=list(counts.values()),
+                    y=list(counts.keys()),
+                    orientation="h",
+                    marker_color="#34d399"
+                )
+            )
+
+            chart.update_layout(
+                title="Detected clause categories",
+                xaxis=dict(dtick=1)
+            )
+
+            st.plotly_chart(
+                style_chart(chart),
+                use_container_width=True
+            )
+
+        else:
+            st.info("No supported categories identified.")
+
+    # OBLIGATION DONUT CHART
+
+    with right:
+
+        if total:
+
+            donut = go.Figure(
+                go.Pie(
+                    labels=[
+                        "Obligation clauses",
+                        "Other clauses"
+                    ],
+                    values=[
+                        obligations,
+                        total - obligations
+                    ],
+                    hole=0.72,
+                    marker=dict(
+                        colors=["#34d399", "#243448"]
+                    )
+                )
+            )
+
+            donut.update_layout(
+                title="Obligation distribution",
+                annotations=[
+                    dict(
+                        text=f"{obligations / total:.0%}",
+                        x=0.5,
+                        y=0.5,
+                        font_size=28,
+                        showarrow=False
+                    )
+                ]
+            )
+
+            st.plotly_chart(
+                style_chart(donut),
+                use_container_width=True
+            )
+
+        else:
+            st.info("No clauses available.")
+
+    st.caption(
+        "Charts represent detected keywords and clauses, "
+        "not legal risk or model confidence."
+    )
+
+    # INTERACTIVE TABS
+
+    st.subheader("03 / Explore findings")
+
+    tabs = st.tabs([
+        "Contract DNA",
+        "Compare",
+        "Evidence",
+        "Entities",
+        "Obligations",
+        "Relationships",
+        "Research",
+        "Export"
+    ])
+
+    # CONTRACT DNA
+
     with tabs[0]:
-        st.dataframe(pd.DataFrame(x['clauses']),hide_index=True,use_container_width=True)
-        st.write('Categories not identified:', ', '.join(x['not_identified']) or 'None')
-        st.caption('Not identified does not mean legally required or absent.')
+
+        st.markdown("### Contract structure")
+
+        st.dataframe(
+            pd.DataFrame(x["clauses"]),
+            hide_index=True,
+            use_container_width=True
+        )
+
+        st.markdown("#### Categories not identified")
+
+        st.write(
+            ", ".join(x["not_identified"]) or "None"
+        )
+
+        st.caption(
+            "Not identified does not mean legally "
+            "required or absent."
+        )
+
+    # CONTRACT COMPARISON
+
     with tabs[1]:
-        st.caption('Numerical change candidates only; not semantic contradiction detection.')
-        st.dataframe(pd.DataFrame([{'Original':c['original']['text'],'Revised':c['revised']['text'],'Finding':c['finding']} for c in changes]),use_container_width=True)
-        if not changes: st.info('No numerical change candidates found. This does not establish equivalence.')
+
+        st.markdown("### Change intelligence")
+
+        st.caption(
+            "Numerical change candidates, "
+            "not semantic contradiction detection."
+        )
+
+        if changes:
+
+            rows = []
+
+            for c in changes:
+
+                rows.append({
+                    "Original": c["original"]["text"],
+                    "Revised": c["revised"]["text"],
+                    "Finding": c["finding"]
+                })
+
+            st.dataframe(
+                pd.DataFrame(rows),
+                hide_index=True,
+                use_container_width=True
+            )
+
+            for c in changes:
+
+                with st.expander(
+                    f"Review clause "
+                    f"{c['original']['id']} → "
+                    f"{c['revised']['id']}"
+                ):
+
+                    l, r = st.columns(2)
+
+                    with l:
+                        st.caption("Original values")
+                        st.write(
+                            ", ".join(
+                                map(str, c["original"]["values"])
+                            )
+                        )
+
+                    with r:
+                        st.caption("Revised values")
+                        st.write(
+                            ", ".join(
+                                map(str, c["revised"]["values"])
+                            )
+                        )
+
+                    st.info(c["finding"])
+
+        else:
+
+            st.info(
+                "No numerical change candidates found. "
+                "This does not establish equivalence."
+            )
+
+    # EVIDENCE RETRIEVAL
+
     with tabs[2]:
-        st.caption('Ranked evidence candidates, not verified answers. Scores are TF-IDF similarity, not confidence.')
-        st.dataframe(pd.DataFrame(data['evidence']),use_container_width=True)
-        if not data['evidence']: st.info('No matching evidence found.')
+
+        st.markdown("### Evidence discovery")
+
+        st.caption(
+            "Ranked evidence candidates, not verified "
+            "answers. Scores represent TF-IDF similarity."
+        )
+
+        if data["evidence"]:
+
+            st.dataframe(
+                pd.DataFrame(data["evidence"]),
+                use_container_width=True
+            )
+
+            for hit in data["evidence"]:
+
+                with st.expander(
+                    f"Page {hit['page']} | "
+                    f"Clause {hit['id']} | "
+                    f"Similarity {hit['score']:.3f}"
+                ):
+
+                    st.write(hit["text"])
+
+        else:
+
+            st.info("No matching evidence found.")
+
+    # ENTITY EXTRACTION
+
     with tabs[3]:
-        st.caption('Numeric rule extraction; not full named entity recognition.')
-        st.dataframe(pd.DataFrame(x['entities']),use_container_width=True)
-    with tabs[4]: st.dataframe(pd.DataFrame(x['timeline']),use_container_width=True)
+
+        st.markdown("### Extracted contract values")
+
+        st.caption(
+            "Numeric rule extraction, "
+            "not full named entity recognition."
+        )
+
+        st.dataframe(
+            pd.DataFrame(x["entities"]),
+            hide_index=True,
+            use_container_width=True
+        )
+
+    # OBLIGATION ANALYSIS
+
+    with tabs[4]:
+
+        st.markdown("### Obligations and deadlines")
+
+        st.dataframe(
+            pd.DataFrame(x["timeline"]),
+            hide_index=True,
+            use_container_width=True
+        )
+
+    # RELATIONSHIP GRAPH
+
     with tabs[5]:
-        fig=go.Figure(); clauses=x['clauses'][:30]
-        for i,c in enumerate(clauses):
-            fig.add_trace(go.Scatter(x=[0,i],y=[1,0],mode='lines',line=dict(color='#64748b'),hoverinfo='skip'))
-            fig.add_trace(go.Scatter(x=[i],y=[0],mode='markers+text',text=[str(c['id'])],hovertext=[c['text']],marker=dict(size=14,color='#34d399')))
-            for j,v in enumerate(c['values'][:5]):
-                fig.add_trace(go.Scatter(x=[i,i+j*.15],y=[0,-1-j*.2],mode='lines+markers+text',text=['',v],marker=dict(color='#d4b579')))
-        fig.add_trace(go.Scatter(x=[0],y=[1],mode='markers+text',text=['Contract'],marker=dict(size=24,color='#d4b579')))
-        fig.update_layout(showlegend=False,xaxis=dict(visible=False),yaxis=dict(visible=False),height=420)
-        st.plotly_chart(fig,use_container_width=True)
+
+        st.markdown("### Contract relationship network")
+
+        st.caption(
+            "Interactive visualization of the first "
+            "30 clauses and their extracted values."
+        )
+
+        fig = go.Figure()
+        clauses = x["clauses"][:30]
+
+        center = (len(clauses) - 1) / 2
+
+        for i, c in enumerate(clauses):
+
+            fig.add_trace(
+                go.Scatter(
+                    x=[center, i],
+                    y=[1, 0],
+                    mode="lines",
+                    line=dict(color="#475569"),
+                    hoverinfo="skip"
+                )
+            )
+
+            fig.add_trace(
+                go.Scatter(
+                    x=[i],
+                    y=[0],
+                    mode="markers+text",
+                    text=[f"C{c['id']}"],
+                    textposition="top center",
+                    hovertext=[c["text"]],
+                    hoverinfo="text",
+                    marker=dict(
+                        size=20,
+                        color="#34d399"
+                    )
+                )
+            )
+
+            for j, v in enumerate(c["values"][:5]):
+
+                fig.add_trace(
+                    go.Scatter(
+                        x=[i, i + j * 0.15],
+                        y=[0, -1 - j * 0.2],
+                        mode="lines+markers+text",
+                        text=["", str(v)],
+                        textposition="bottom center",
+                        marker=dict(
+                            size=12,
+                            color="#d4b579"
+                        ),
+                        line=dict(color="#64748b")
+                    )
+                )
+
+        fig.add_trace(
+            go.Scatter(
+                x=[center],
+                y=[1],
+                mode="markers+text",
+                text=["Contract"],
+                textposition="top center",
+                marker=dict(
+                    size=35,
+                    color="#d4b579"
+                )
+            )
+        )
+
+        fig.update_layout(
+            showlegend=False,
+            xaxis=dict(visible=False),
+            yaxis=dict(visible=False)
+        )
+
+        st.plotly_chart(
+            style_chart(fig, height=500),
+            use_container_width=True
+        )
+
+    # RESEARCH METRICS
+
     with tabs[6]:
-        st.caption('Upload your genuine exported comparison CSV to view research metrics. No precomputed scores supplied.')
-        metrics=st.file_uploader('comparison.csv or transformer_metrics.csv',type=['csv'],key='metrics')
+
+        st.markdown("### NLP research laboratory")
+
+        st.info(
+            "The original research notebook contains "
+            "BERT and LegalBERT experiments. "
+            "The hosted application uses lightweight NLP."
+        )
+
+        st.caption(
+            "Upload genuine exported evaluation metrics "
+            "to visualize your research results."
+        )
+
+        metrics = st.file_uploader(
+            "Upload evaluation CSV",
+            type=["csv"],
+            key="metrics"
+        )
+
         if metrics:
+
             try:
-                if metrics.size>1_000_000: raise ValueError('CSV too large.')
-                df=pd.read_csv(metrics); st.dataframe(df)
-                nums=df.select_dtypes('number').columns.tolist()
-                if nums: st.bar_chart(df.set_index(df.columns[0])[nums] if df.columns[0] not in nums else df[nums])
-            except Exception as exc: st.error(str(exc))
+
+                if metrics.size > 1_000_000:
+                    raise ValueError("CSV too large.")
+
+                df = pd.read_csv(metrics)
+
+                st.dataframe(
+                    df,
+                    use_container_width=True
+                )
+
+                nums = df.select_dtypes(
+                    "number"
+                ).columns.tolist()
+
+                if nums:
+
+                    if df.columns[0] not in nums:
+
+                        st.bar_chart(
+                            df.set_index(df.columns[0])[nums]
+                        )
+
+                    else:
+
+                        st.bar_chart(df[nums])
+
+            except Exception as exc:
+
+                st.error(str(exc))
+
+    # DOWNLOAD CENTER
+
     with tabs[7]:
-        import json
-        st.download_button('Download analysis JSON',json.dumps(data,indent=2),file_name='legalmind-analysis.json',mime='application/json')
-else: st.info('Click Analyze contracts to run the included synthetic example.')
+
+        st.markdown("### Export analysis")
+
+        st.download_button(
+            "Download contract clauses CSV",
+            pd.DataFrame(
+                x["clauses"]
+            ).to_csv(index=False),
+            file_name="legalmind-clauses.csv",
+            mime="text/csv",
+            use_container_width=True
+        )
+
+        st.download_button(
+            "Download complete analysis JSON",
+            json.dumps(
+                data,
+                indent=2,
+                default=str
+            ),
+            file_name="legalmind-analysis.json",
+            mime="application/json",
+            use_container_width=True
+        )
+
+else:
+
+    st.info(
+        "Your intelligence workspace is ready. "
+        "Click Analyze contracts to explore the dashboard."
+    )
+
+
+# WEBSITE FOOTER
+
+st.markdown("""
+<div class="footer">
+    <strong>LegalMind AI</strong><br><br>
+    Developed by Abhishek Kumar<br>
+    Natural Language Processing Research Project<br>
+    Southern Alberta Institute of Technology · 2026<br><br>
+    Explainable Intelligence. Evidence-Driven Analysis.<br>
+    Academic Research Prototype — Not Legal Advice.
+</div>
+""", unsafe_allow_html=True)
