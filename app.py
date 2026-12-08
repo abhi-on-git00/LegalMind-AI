@@ -390,6 +390,7 @@ with st.sidebar:
         use_container_width=True
     ):
         st.session_state.pop("analysis", None)
+        st.session_state.pop("auth_report", None)
 
     st.divider()
 
@@ -974,6 +975,110 @@ else:
         "Your intelligence workspace is ready. "
         "Click Analyze contracts to explore the dashboard."
     )
+
+
+# DOCUMENT AUTHENTICITY — independent of contract analysis
+import hashlib
+import difflib
+import zipfile
+import re
+
+
+def inspect_authenticity(upload):
+    raw = upload.getvalue()
+    if not raw or len(raw) > 10_000_000:
+        raise ValueError('File must be nonempty and no larger than 10 MB.')
+    suffix = Path(upload.name).suffix.lower()
+    metadata, findings = {}, []
+    signature = 'Not assessed for this format'
+    if suffix == '.pdf':
+        reader = PdfReader(BytesIO(raw))
+        if reader.is_encrypted:
+            raise ValueError('Encrypted PDF: unlock an authorized copy first.')
+        if len(reader.pages) > 100:
+            raise ValueError('Maximum 100 PDF pages.')
+        m = reader.metadata
+        if m:
+            metadata = {str(k): str(v)[:1000] for k,v in m.items()}
+            try:
+                created, modified = m.creation_date, m.modification_date
+                if created and modified and created > modified:
+                    findings.append('PDF creation timestamp is later than modification timestamp; verify metadata.')
+            except (ValueError, TypeError):
+                findings.append('PDF timestamps could not be reliably interpreted.')
+        fields = reader.get_fields() or {}
+        sigs = [v for v in fields.values() if v.get('/FT') == '/Sig']
+        signed = sum(bool(v.get('/V')) for v in sigs)
+        signature = f'{len(sigs)} signature field(s); {signed} populated. Cryptographic validity and signer identity not verified.'
+        text = '\n'.join(p.extract_text() or '' for p in reader.pages)
+    elif suffix == '.docx':
+        with zipfile.ZipFile(BytesIO(raw)) as z:
+            if sum(i.file_size for i in z.infolist()) > 50_000_000 or len(z.infolist()) > 2000:
+                raise ValueError('DOCX archive exceeds processing limits.')
+            signature = 'Signature package present; not validated.' if any(n.startswith('_xmlsignatures/') for n in z.namelist()) else 'No signature package identified.'
+        doc = Document(BytesIO(raw))
+        props = doc.core_properties
+        metadata = {k: str(getattr(props,k)) for k in ('author','last_modified_by','created','modified','revision','title')}
+        if props.created and props.modified and props.created > props.modified:
+            findings.append('DOCX creation timestamp is later than modification timestamp; verify metadata.')
+        text = '\n'.join([p.text for p in doc.paragraphs] + [c.text for t in doc.tables for r in t.rows for c in r.cells])
+    elif suffix == '.txt':
+        text = raw.decode('utf-8-sig')
+    else:
+        raise ValueError('Unsupported format.')
+    if len(text) > 100_000:
+        raise ValueError('Maximum 100,000 extracted characters.')
+    if not text.strip():
+        findings.append('No extractable text; content comparison is unavailable (OCR not supported).')
+    if not metadata:
+        findings.append('No supported metadata available; this is not evidence of forgery.')
+    return dict(filename=upload.name, sha256=hashlib.sha256(raw).hexdigest(), metadata=metadata, signature=signature, findings=findings, text=text)
+
+
+st.divider()
+st.subheader('Document Authenticity & Integrity')
+st.caption('Independent verification workspace · Upload public or synthetic files only. No issuer or cryptographic signature verification.')
+with st.expander('Open document verification workspace', expanded=True):
+    candidate = st.file_uploader('Document to inspect', type=['pdf','docx','txt'], key='auth_candidate')
+    reference = st.file_uploader('Trusted original (optional)', type=['pdf','docx','txt'], key='auth_reference')
+    if st.button('Verify document', key='auth_run', disabled=candidate is None):
+        st.session_state.pop('auth_report', None)
+        try:
+            report = inspect_authenticity(candidate)
+            report['assessment'] = 'Authenticity unverified — review indicators' if report['findings'] else 'Authenticity unverified — no listed indicators found'
+            if reference is not None:
+                ref = inspect_authenticity(reference)
+                identical = report['sha256'] == ref['sha256']
+                report['reference'] = {'filename':ref['filename'], 'sha256':ref['sha256'], 'exact_match':identical}
+                report['assessment'] = 'Exact byte match to supplied reference; reference authenticity not verified' if identical else 'File differs from supplied reference; review changes'
+                if report['text'].strip() and ref['text'].strip():
+                    a = re.sub(r'\s+', ' ', ref['text']).strip()
+                    b = re.sub(r'\s+', ' ', report['text']).strip()
+                    report['reference']['normalized_text_match'] = a == b
+                    report['reference']['text_diff'] = '\n'.join(difflib.unified_diff(ref['text'].splitlines(),report['text'].splitlines(),fromfile='Reference',tofile='Candidate',lineterm=''))[:20000]
+            report.pop('text')
+            st.session_state.auth_report = report
+        except Exception as exc:
+            st.error(f'Verification could not complete: {exc}')
+    report = st.session_state.get('auth_report')
+    if report and candidate is not None and report['sha256'] == hashlib.sha256(candidate.getvalue()).hexdigest() and ((reference is None and 'reference' not in report) or (reference is not None and report.get('reference',{}).get('sha256') == hashlib.sha256(reference.getvalue()).hexdigest())):
+        st.info(report['assessment'])
+        st.metric('Review indicators', len(report['findings']))
+        for finding in report['findings']:
+            st.warning(finding)
+        st.write('Signature inspection:', report['signature'])
+        st.code(report['sha256'], language=None)
+        if report['metadata']:
+            st.dataframe(pd.DataFrame(list(report['metadata'].items()),columns=['Property','Value']),hide_index=True)
+        if 'reference' in report:
+            comparison = report['reference']
+            st.write('Exact file match:', comparison['exact_match'])
+            if 'normalized_text_match' in comparison:
+                st.write('Extracted text match:', comparison['normalized_text_match'])
+                if comparison['text_diff']:
+                    st.code(comparison['text_diff'],language='diff')
+        st.download_button('Download verification report',json.dumps(report,indent=2),file_name='legalmind-verification.json',mime='application/json',key='auth_export')
+    st.caption('Metadata can be edited. Different hashes can result from ordinary saves. A signature field is not a verified signature. No fraud probability or legal authenticity verdict is produced.')
 
 
 # WEBSITE FOOTER
